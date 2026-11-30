@@ -1,171 +1,402 @@
 import os
-import json
-import re
 import streamlit as st
 from google import genai
-
-client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-MODEL = "gemini-3.5-flash-lite"
-
-st.title("🎓 Student AI Assistant")
-feature = st.sidebar.selectbox(
-    "Choose a feature",
-    ["AI Chatbot", "Summarize Notes", "Study Planner","Interview Preparation", "MCQ Generator", "Resume Analyzer", "My History"],
+from pypdf import PdfReader
+from docx import Document
+st.set_page_config(
+    page_title="Student AI Assistant",
+    page_icon="🎓",
+    layout="wide"
 )
+st.markdown("""
+<style>
+.stApp {
+    background-color: white;
+    color: black;
+}
+.stApp p,
+.stApp span,
+.stApp label,
+.stApp h1,
+.stApp h2,
+.stApp h3,
+.stApp h4 {
+    color: black;
+}
+[data-testid="stSidebar"] {
+    background-color: #f5f5f5;
+}
+[data-testid="stSidebar"] * {
+    color: black;
+}
+/* Sidebar arrow */
+[data-testid="stSidebarCollapseButton"],
+[data-testid="stSidebarCollapsedControl"] {
+    background-color: black !important;
+}
+[data-testid="stSidebarCollapseButton"] button,
+[data-testid="stSidebarCollapsedControl"] button {
+    background-color: black !important;
+    color: white !important;
+}
+[data-testid="stSidebarCollapseButton"] svg,
+[data-testid="stSidebarCollapsedControl"] svg {
+    color: white !important;
+    fill: white !important;
+    stroke: white !important;
+}
+.stButton > button,
+.stDownloadButton > button {
+    background-color: white !important;
+    color: black !important;
+    border: 1px solid black !important;
+    border-radius: 8px !important;
+}
+.stButton > button *,
+.stDownloadButton > button * {
+    color: black !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+}
+.stButton > button:hover,
+.stDownloadButton > button:hover {
+    background-color: #eeeeee !important;
+}
+.stTextInput input,
+.stTextArea textarea,
+.stNumberInput input {
+    background-color: white !important;
+    color: black !important;
+    border: 1px solid #999 !important;
+}
+.stTextInput input::placeholder,
+.stTextArea textarea::placeholder {
+    color: #777 !important;
+}
+[data-baseweb="select"] {
+    background-color: white !important;
+    color: black !important;
+}
+.feature-card {
+    background-color: #f2f2f2;
+    padding: 20px;
+    border: 1px solid #ccc;
+    border-radius: 10px;
+    margin-bottom: 12px;
+    min-height: 125px;
+}
+[data-testid="stChatMessage"] {
+    background-color: #f2f2f2;
+}
+[data-testid="stChatInput"] textarea {
+    background-color: white !important;
+    color: black !important;
+}
+hr {
+    border-color: #ccc;
+}
+</style>
+""", unsafe_allow_html=True)
+api_key = os.environ.get("GEMINI_API_KEY")
+if not api_key:
+    try:
+        api_key = st.secrets["GEMINI_API_KEY"]
+    except Exception:
+        api_key = None
+if not api_key:
+    st.error("Gemini API key is missing. Please add GEMINI_API_KEY in Streamlit Secrets.")
+    st.stop()
+client = genai.Client(api_key=api_key)
+MODEL = "gemini-3.5-flash-lite"
+def ask_gemini(prompt):
+    try:
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=prompt
+        )
+        return response.text or "No response received."
+    except Exception as e:
+        return f"Error: {e}"
+if "selected_feature" not in st.session_state:
+    st.session_state.selected_feature = "Home"
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+with st.sidebar:
+    st.title("🎓 Student AI Assistant")
+    st.write("Your personal learning companion.")
+    st.divider()
+    if st.button("🏠 Home", use_container_width=True):
+        st.session_state.selected_feature = "Home"
+        st.rerun()
+def show_dashboard():
+    st.title("🎓 Student AI Assistant")
+    st.write(
+        "Your AI-powered companion for learning, "
+        "preparation and career development."
+    )
+    st.divider()
+    st.subheader("Explore Features")
+    features = [
+        ("🤖 AI Chatbot", "Ask questions and get instant AI answers."),
+        ("📝 Summarize Notes", "Convert lengthy notes into simple summaries."),
+        ("📅 Study Planner", "Create your personalized study timetable."),
+        ("💼 Interview Preparation", "Prepare for technical and HR interviews."),
+        ("❓ MCQ Generator", "Generate multiple-choice practice questions."),
+        ("📄 Resume Analyzer", "Analyze your resume and get suggestions.")
+    ]
+    for i in range(0, len(features), 2):
+        col1, col2 = st.columns(2)
+        for col, item in zip([col1, col2], features[i:i + 2]):
+            name, description = item
+            with col:
+                st.markdown(
+                    f"""
+                    <div class="feature-card">
+                        <h3>{name}</h3>
+                        <p>{description}</p>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+                if st.button(
+                    "Open " + name,
+                    key="open_" + name,
+                    use_container_width=True
+                ):
+                    st.session_state.selected_feature = name
+                    st.rerun()
 
-def ask(prompt, show=True):
-    with st.spinner("Thinking..."):
-        r = client.models.generate_content(model=MODEL, contents=prompt)
-    st.write(r.text)
+def chatbot():
+    st.title("🤖 AI Chatbot")
+    st.write("Ask me anything!")
+    for message in st.session_state.messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    user_input = st.chat_input("Type your message here...")
+    if user_input:
+        st.session_state.messages.append({
+            "role": "user",
+            "content": user_input
+        })
+        with st.chat_message("user"):
+            st.markdown(user_input)
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                answer = ask_gemini(
+                    "You are a helpful student AI assistant. "
+                    "Explain clearly in simple English.\n\n"
+                    + user_input
+                )
+                st.markdown(answer)
+        st.session_state.messages.append({
+            "role": "assistant",
+            "content": answer
+        })
 
-if feature == "AI Chatbot":
-    q = st.text_area("Type your question")
-    if st.button("Answer") and q:
-        ask(f"Explain simply for a student: {q}")
+    if st.button("Clear Chat"):
+        st.session_state.messages = []
+        st.rerun()
 
-elif feature == "Summarize Notes":
-    notes = st.text_area("Paste your notes")
-    if st.button("Summarize") and notes:
-        ask(f"Summarize these notes in short bullet points: {notes}")
+def summarize_notes():
+    st.title("📝 Summarize Notes")
+    notes = st.text_area(
+        "Enter your notes",
+        height=220,
+        placeholder="Paste your study notes here..."
+    )
+    summary_type = st.selectbox(
+        "Summary length",
+        ["Short", "Medium", "Detailed"]
+    )
+    if st.button("Summarize Notes"):
+        if notes.strip():
+            prompt = f"""
+            Summarize these study notes in {summary_type} length.
+            Use simple English, headings and bullet points.
+            Notes:
+            {notes}
+            """
+            with st.spinner("Preparing summary..."):
+                result = ask_gemini(prompt)
+            st.subheader("Your Summary")
+            st.markdown(result)
+        else:
+            st.warning("Please enter your notes.")
 
-elif feature == "Study Planner":
-    subjects = st.text_input("Subjects (comma separated)")
-    c1, c2 = st.columns(2)
-    days = c1.number_input("Days until exam", 1, 90, 7)
-    hours = c2.number_input("Study hours per day", 1, 12, 3)
-    if st.button("Create Plan") and subjects:
-        ask(f"Make a day-by-day study plan for these subjects: {subjects}. "
-            f"I have {days} days and {hours} hours per day. "
-            "Include short breaks and a revision day at the end.")
+def study_planner():
+    st.title("📅 Study Planner")
+    subjects = st.text_area(
+        "Enter your subjects",
+        placeholder="Example: Python, Machine Learning, DBMS"
+    )
+    hours = st.number_input(
+        "Study hours per day",
+        min_value=1,
+        max_value=16,
+        value=4
+    )
+    days = st.number_input(
+        "Number of days",
+        min_value=1,
+        max_value=90,
+        value=7
+    )
+    level = st.selectbox(
+        "Preparation level",
+        ["Beginner", "Intermediate", "Advanced"]
+    )
+    if st.button("Create Study Plan"):
+        if subjects.strip():
+            prompt = f"""
+            Create a practical study timetable.
+            Subjects: {subjects}
+            Hours per day: {hours}
+            Number of days: {days}
+            Level: {level}
+            Include breaks, revision and practice.
+            Present it clearly in a table.
+            """
+            with st.spinner("Creating study plan..."):
+                result = ask_gemini(prompt)
+            st.subheader("Your Study Plan")
+            st.markdown(result)
+        else:
+            st.warning("Please enter your subjects.")
 
-elif feature == "Interview Preparation":
-    topic = st.text_input("Enter a subject or interview topic")
-    if st.button("Prepare Me") and topic:
-        ask(f"Prepare beginner-friendly interview questions and answers about {topic}")
-
-elif feature == "MCQ Generator":
-    st.title("📝 MCQ Generator")
-
-    topic = st.text_input("Enter a topic")
-
-    count = st.slider("Number of Questions", 1, 20, 5)
-
+def interview_preparation():
+    st.title("💼 Interview Preparation")
+    role = st.text_input(
+        "Enter your job role",
+        placeholder="Example: Python Developer, Business Analyst"
+    )
+    interview_type = st.selectbox(
+        "Interview type",
+        ["Technical", "HR", "Both"]
+    )
     difficulty = st.selectbox(
         "Difficulty",
+        ["Beginner", "Intermediate", "Advanced"]
+    )
+    if st.button("Generate Interview Questions"):
+        if role.strip():
+            prompt = f"""
+            Generate 10 interview questions and answers.
+            Job role: {role}
+            Interview type: {interview_type}
+            Difficulty: {difficulty}
+            Give clear, natural and student-friendly answers.
+            Include examples where useful.
+            """
+            with st.spinner("Preparing questions..."):
+                result = ask_gemini(prompt)
+            st.subheader("Interview Questions and Answers")
+            st.markdown(result)
+        else:
+            st.warning("Please enter your job role.")
+            
+def mcq_generator():
+    st.title("❓ MCQ Generator")
+    topic = st.text_input(
+        "Enter your topic",
+        placeholder="Example: Python, Cloud Computing, AI"
+    )
+    number = st.slider(
+        "Number of questions",
+        min_value=5,
+        max_value=20,
+        value=5
+    )
+    difficulty = st.selectbox(
+        "Difficulty level",
         ["Easy", "Medium", "Hard"]
     )
-
     if st.button("Generate MCQs"):
-        if topic:
+        if topic.strip():
             prompt = f"""
-            Generate {count} multiple choice questions about {topic}.
-            Difficulty: {difficulty}.
-
-            Return ONLY valid JSON in this format:
-            [
-                {{
-                    "question": "Question here",
-                    "options": ["Option A", "Option B", "Option C", "Option D"],
-                    "answer": "Correct option",
-                    "explanation": "Explanation here"
-                }}
-            ]
+            Generate {number} multiple-choice questions on {topic}.
+            Difficulty: {difficulty}
+            Give four options (A, B, C, D) for each question.
+            Mention the correct answer and a short explanation.
             """
-
             with st.spinner("Generating questions..."):
-                response = client.models.generate_content(
-                    model=MODEL,
-                    contents=prompt
+                result = ask_gemini(prompt)
+            st.subheader("Your MCQ Questions")
+            st.markdown(result)
+        else:
+            st.warning("Please enter a topic.")
+
+def resume_analyzer():
+    st.title("📄 Resume Analyzer")
+    st.write("Upload your resume to receive AI-powered feedback.")
+    uploaded_file = st.file_uploader(
+        "Upload your resume",
+        type=["pdf", "docx", "txt"]
+    )
+    if uploaded_file:
+        resume_text = ""
+        try:
+            if uploaded_file.name.lower().endswith(".pdf"):
+                pdf = PdfReader(uploaded_file)
+                for page in pdf.pages:
+                    resume_text += page.extract_text() or ""
+            elif uploaded_file.name.lower().endswith(".docx"):
+                document = Document(uploaded_file)
+                for paragraph in document.paragraphs:
+                    resume_text += paragraph.text + "\n"
+            elif uploaded_file.name.lower().endswith(".txt"):
+                resume_text = uploaded_file.read().decode(
+                    "utf-8",
+                    errors="ignore"
                 )
-
-            try:
-                result = response.text.strip()
-                result = result.replace("```json", "").replace("```", "").strip()
-
-                questions = json.loads(result)
-
-                st.session_state.questions = questions
-                st.session_state.submitted = False
-
-            except Exception:
-                st.error("Unable to generate quiz. Please try again.")
-
-    if "questions" in st.session_state:
-
-        st.subheader("Your Quiz")
-
-        with st.form("quiz_form"):
-
-            answers = {}
-
-            for i, q in enumerate(st.session_state.questions):
-
-                st.write(f"**Q{i+1}. {q['question']}**")
-
-                answers[i] = st.radio(
-                    "Select your answer:",
-                    q["options"],
-                    key=f"question_{i}",
-                    index=None
+            if not resume_text.strip():
+                st.warning(
+                    "No readable text found. "
+                    "Scanned PDFs may require OCR."
                 )
-
-                st.divider()
-
-            submitted = st.form_submit_button("Submit Quiz")
-
-        if submitted:
-            if any(answer is None for answer in answers.values()):
-                st.warning("Please answer all questions before submitting.")
-
-            else:
-                score = 0
-
-                for i, q in enumerate(st.session_state.questions):
-                    if answers[i] == q["answer"]:
-                        score += 1
-
-                st.session_state.score = score
-                st.session_state.submitted = True
-
-        if st.session_state.get("submitted", False):
-
-            score = st.session_state.score
-            total = len(st.session_state.questions)
-
-            st.success(f"Your Score: {score}/{total}")
-
-            st.progress(score / total)
-
-            for i, q in enumerate(st.session_state.questions):
-
-                st.write(f"**Q{i+1}. {q['question']}**")
-                st.write(f"Your Answer: {answers[i] if 'answers' in locals() else 'See below'}")
-                st.write(f"Correct Answer: {q['answer']}")
-                st.info(q["explanation"])
-elif feature == "Resume Analyzer":
-    st.subheader("Resume Analyzer")
-    file = st.file_uploader("Upload your resume (PDF)", type=["pdf"])
-    job = st.text_input("Target job role (optional)")
-    if file and st.button("Analyze"):
-        from pypdf import PdfReader
-        text = "".join(p.extract_text() or "" for p in PdfReader(file).pages)
-        prompt = f"""Analyze this resume for the role: {job or 'general'}.
-Give: 1) strengths, 2) weaknesses, 3) missing skills,
-4) ATS keyword suggestions, 5) a score out of 10.
-
-Resume:
-{text}"""
-        response = client.models.generate_content(
-            model="gemini-2.5-flash", contents=prompt
-        )
-        st.write(response.text)
-elif feature == "My History":
-    st.subheader("My History")
-    if not st.session_state.history:
-        st.info("Nothing here yet. Use another feature first.")
-    for h in reversed(st.session_state.history):
-        with st.expander(h["question"][:80]):
-            st.write(h["answer"])
-    if st.button("Clear history"):
-        st.session_state.history = []
-        st.rerun()
+                return
+            st.success("Resume uploaded successfully!")
+            if st.button("Analyze My Resume"):
+                prompt = f"""
+                Act as a professional resume reviewer.
+                Analyze this student resume.
+                Review:
+                1. Overall resume quality.
+                2. Structure and formatting.
+                3. Education.
+                4. Technical skills.
+                5. Projects.
+                6. Internships and certifications.
+                7. Grammar.
+                8. ATS friendliness.
+                9. Missing information.
+                10. Improvement suggestions.
+                Give an overall score out of 10.
+                Keep the feedback simple and useful.
+                Resume:
+                {resume_text}
+                """
+                with st.spinner("Analyzing resume..."):
+                    result = ask_gemini(prompt)
+                st.subheader("Resume Analysis")
+                st.markdown(result)
+        except Exception as e:
+            st.error(f"Unable to read this file: {e}")
+feature = st.session_state.selected_feature
+if feature == "Home":
+    show_dashboard()
+elif feature == "🤖 AI Chatbot":
+    chatbot()
+elif feature == "📝 Summarize Notes":
+    summarize_notes()
+elif feature == "📅 Study Planner":
+    study_planner()
+elif feature == "💼 Interview Preparation":
+    interview_preparation()
+elif feature == "❓ MCQ Generator":
+    mcq_generator()
+elif feature == "📄 Resume Analyzer":
+    resume_analyzer()
+st.divider()
+st.markdown(
+    "<center>Student AI Assistant | Powered by Google Gemini</center>",
+    unsafe_allow_html=True  )
