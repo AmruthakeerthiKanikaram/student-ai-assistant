@@ -1,6 +1,5 @@
 streamlit
 google-genai
 pypdf
-reportlab
-python-dotenv
+python-dox
 pandas
